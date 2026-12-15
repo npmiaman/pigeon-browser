@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+- Now published as trypigeon.pigeon-browser, on the VS Code Marketplace and Open VSX. If you have pigeon.pigeon-browser, uninstall it once.
+- Pigeon Browser installs as a compiled build for your Mac (Apple silicon or Intel) or Windows PC, on its own pinned Python 3.12.13.
+
 ## 0.1.2
 - One-line installer for macOS and Windows: Pigeon Browser and the extension together. The extension finds the Pigeon folder on its own.
 - Updates itself and Pigeon Browser from GitHub releases; Pigeon Browser: Check for Updates.

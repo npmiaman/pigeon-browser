@@ -3,7 +3,7 @@
 #   powershell -ExecutionPolicy Bypass -c "irm https://github.com/npmiaman/pigeon-browser/releases/latest/download/install.ps1 | iex"
 #
 # Installs, all inside %USERPROFILE%\Pigeon (nothing else on the PC is changed):
-#   - Pigeon Browser: its Python code, its own Python (via uv), and the browser engine it drives (Camoufox)
+#   - Pigeon Browser: its compiled code, its own Python (via uv), and the browser engine it drives (Camoufox)
 #   - the Pigeon Browser extension, into every VS Code, Cursor and Windsurf it finds
 # Run it again to update. The extension also updates itself and this folder when a new release is out.
 #
@@ -22,6 +22,8 @@ function Install-Pigeon {
 
   $Repo = 'npmiaman/pigeon-browser'
   $UvVersion = '0.13.15'   # pinned: every install gets the uv this release was tested with
+  $PyVersion = '3.12.13'   # pinned: Pigeon Browser is compiled for exactly this Python
+  $Pkg = 'pigeon-browser-windows-x64.tar.gz'   # Pigeon Browser compiled for Windows: no source code in it
   $Dir = if ($env:PIGEON_DIR) { $env:PIGEON_DIR } else { Join-Path $HOME 'Pigeon' }
   $Version = if ($env:PIGEON_VERSION) { $env:PIGEON_VERSION } else { 'latest' }
   $From = $env:PIGEON_FROM
@@ -88,7 +90,7 @@ function Install-Pigeon {
 
     # 1. The release files, checked against the release's SHA256SUMS.
     Note 'downloading the release'
-    foreach ($f in 'SHA256SUMS', 'pigeon-browser-src.tar.gz', 'pigeon-browser.vsix') {
+    foreach ($f in 'SHA256SUMS', $Pkg, 'pigeon-browser.vsix') {
       $to = Join-Path $Tmp $f
       if ($From) { Copy-Item -LiteralPath (Join-Path $From $f) -Destination $to }
       else { Get-File "$Base/$f" $to }
@@ -98,15 +100,17 @@ function Install-Pigeon {
       $p = $line.Trim() -split '\s+'
       if ($p.Count -eq 2) { $sums[$p[1]] = $p[0].ToLower() }
     }
-    foreach ($f in 'pigeon-browser-src.tar.gz', 'pigeon-browser.vsix') {
+    foreach ($f in $Pkg, 'pigeon-browser.vsix') {
       $h = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $Tmp $f)).Hash.ToLower()
-      if ($h -ne $sums[$f]) { throw "the downloaded files don't match the release's checksums. Nothing was changed." }
+      if (-not $sums[$f] -or $h -ne $sums[$f]) { throw "the downloaded files don't match the release's checksums. Nothing was changed." }
     }
     $Src = Join-Path $Tmp 'src'
     New-Item -ItemType Directory -Path $Src | Out-Null
-    & $Tar -xzf (Join-Path $Tmp 'pigeon-browser-src.tar.gz') -C $Src
+    & $Tar -xzf (Join-Path $Tmp $Pkg) -C $Src
     if ($LASTEXITCODE -ne 0) { throw 'could not unpack the release.' }
     $New = (Get-Content -LiteralPath (Join-Path $Src 'VERSION') -Raw).Trim()
+    $Mod = Get-ChildItem -LiteralPath $Src -Filter 'pigeon_browser.*.pyd' | Select-Object -First 1
+    if (-not $Mod -or -not (Test-Path -LiteralPath (Join-Path $Src 'pigeon_browser'))) { throw 'the release has no Pigeon Browser for Windows.' }
 
     # 2. uv, which brings its own Python. Always this installer's own pinned copy in $Dir\.tools, never one already on the PC.
     $Tools = Join-Path $Dir '.tools'
@@ -132,7 +136,7 @@ function Install-Pigeon {
       Set-Content -LiteralPath $UvStamp -Value $UvVersion -Encoding ASCII
     }
 
-    # 3. Python 3.12 of its own (never the PC's), and Pigeon Browser's packages at the exact versions it was tested with.
+    # 3. Python 3.12.13 of its own (never the PC's), and Pigeon Browser's packages at the exact versions it was tested with.
     # Skipped when they are already installed. Otherwise built next to the old ones, checked, then swapped in, so a
     # failed install never leaves the old one broken.
     $Req = Join-Path $Src 'requirements.txt'
@@ -142,14 +146,14 @@ function Install-Pigeon {
     $same = $false
     if ((Test-Path -LiteralPath $Py) -and (Test-Path -LiteralPath $Stamp)) {
       $same = (Get-FileHash -LiteralPath $Req).Hash -eq (Get-FileHash -LiteralPath $Stamp).Hash
-      if ($same) { & $Py -c 'import camoufox, playwright' *> $null; $same = ($LASTEXITCODE -eq 0) }
+      if ($same) { & $Py -c "import sys, camoufox, playwright; sys.exit(sys.version_info[:3] != ($($PyVersion.Replace('.', ', '))))" *> $null; $same = ($LASTEXITCODE -eq 0) }
     }
     if ($same) { Note 'Python packages up to date' }
     else {
-      Note 'setting up Python 3.12 and packages'
+      Note "setting up Python $PyVersion and packages"
       $VenvNew = Join-Path $Dir '.venv.new'
       if (Test-Path -LiteralPath $VenvNew) { Remove-Item -LiteralPath $VenvNew -Recurse -Force }
-      & $Uv venv --quiet --relocatable --python cpython-3.12-windows-x86_64-none --python-preference only-managed $VenvNew
+      & $Uv venv --quiet --relocatable --python "cpython-$PyVersion-windows-x86_64-none" --python-preference only-managed $VenvNew
       if ($LASTEXITCODE -ne 0) { throw 'could not set up Python.' }
       $PyNew = Join-Path $VenvNew 'Scripts\python.exe'
       & $Uv pip install --quiet --python $PyNew -r $Req
@@ -160,11 +164,17 @@ function Install-Pigeon {
       Swap-In $VenvNew $Venv
     }
 
-    # 4. The code. Swapped in whole, so a half-copied folder is never left behind.
+    # 4. The code: the compiled module, and the pigeon_browser folder next to it with the files it reads (no code: Python
+    # loads the module because the folder has no __init__.py). Each swapped in whole, so nothing is left half-copied.
+    $ModNew = Join-Path $Dir ('.' + $Mod.Name + '.new')
     $CodeNew = Join-Path $Dir '.pigeon_browser.new'
-    if (Test-Path -LiteralPath $CodeNew) { Remove-Item -LiteralPath $CodeNew -Recurse -Force }
+    foreach ($p in $ModNew, $CodeNew) { if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force } }
+    Copy-Item -LiteralPath $Mod.FullName -Destination $ModNew
     Copy-Item -LiteralPath (Join-Path $Src 'pigeon_browser') -Destination $CodeNew -Recurse
+    Swap-In $ModNew (Join-Path $Dir $Mod.Name)
     Swap-In $CodeNew (Join-Path $Dir 'pigeon_browser')
+    Get-ChildItem -LiteralPath $Dir -Filter 'pigeon_browser.*.pyd' | Where-Object { $_.Name -ne $Mod.Name } |
+      ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }   # an older Python's build
     Copy-Item -LiteralPath $Req -Destination (Join-Path $Dir 'requirements.txt') -Force
     New-Item -ItemType Directory -Force -Path (Join-Path $Dir 'profiles'), (Join-Path $Dir 'runs') | Out-Null
 

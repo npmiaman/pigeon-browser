@@ -4,7 +4,7 @@
 #   curl -fsSL https://github.com/npmiaman/pigeon-browser/releases/latest/download/install.sh | sh
 #
 # Installs, all inside ~/Pigeon (nothing else on the Mac is changed):
-#   - Pigeon Browser: its Python code, its own Python (via uv), and the browser engine it drives (Camoufox)
+#   - Pigeon Browser: its compiled code, its own Python (via uv), and the browser engine it drives (Camoufox)
 #   - the Pigeon Browser extension, into every VS Code, Cursor and Windsurf it finds
 # Run it again to update. The extension also updates itself and this folder when a new release is out.
 #
@@ -24,6 +24,7 @@ UPDATE="${PIGEON_UPDATE:-}"
 SKIP_EDITOR="${PIGEON_SKIP_EDITOR:-$UPDATE}"
 
 UV_VERSION=0.13.15   # pinned: every install gets the uv this release was tested with
+PY_VERSION=3.12.13   # pinned: Pigeon Browser is compiled for exactly this Python
 
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 note() { printf '  %s\n' "$*"; }
@@ -39,6 +40,9 @@ command -v curl >/dev/null || die "curl is missing."
 if [ "$(uname -m)" != arm64 ] || [ "$(sw_vers -productVersion | cut -d. -f1)" -lt 15 ]; then
   xcode-select -p >/dev/null 2>&1 || die "this Mac needs Apple's command line tools first. Run: xcode-select --install, then run this again."
 fi
+
+case "$(uname -m)" in arm64) PLAT=macos-arm64; UVA=aarch64 ;; *) PLAT=macos-x64; UVA=x86_64 ;; esac
+PKG="pigeon-browser-$PLAT.tar.gz"   # Pigeon Browser compiled for this Mac: no source code in it
 
 if [ "$VERSION" = latest ]; then BASE="https://github.com/$REPO/releases/latest/download"
 else BASE="https://github.com/$REPO/releases/download/v${VERSION#v}"; fi
@@ -57,14 +61,19 @@ say "Pigeon Browser → $DIR"
 
 # 1. The release files, checked against the release's SHA256SUMS.
 note "downloading the release"
-for f in SHA256SUMS pigeon-browser-src.tar.gz pigeon-browser.vsix; do
+for f in SHA256SUMS "$PKG" pigeon-browser.vsix; do
   if [ -n "$FROM" ]; then cp "$FROM/$f" "$TMP/$f" || die "$FROM/$f is missing."
   else curl -fsSL --retry 3 -o "$TMP/$f" "$BASE/$f" || die "could not download $BASE/$f"; fi
 done
-( cd "$TMP" && grep -E ' (pigeon-browser-src\.tar\.gz|pigeon-browser\.vsix)$' SHA256SUMS | shasum -a 256 -c - >/dev/null ) \
-  || die "the downloaded files don't match the release's checksums. Nothing was changed."
-mkdir "$TMP/src" && tar -xzf "$TMP/pigeon-browser-src.tar.gz" -C "$TMP/src"
+for f in "$PKG" pigeon-browser.vsix; do
+  want="$(awk -v f="$f" '$2 == f { print $1 }' "$TMP/SHA256SUMS")"
+  [ -n "$want" ] && [ "$(shasum -a 256 "$TMP/$f" | cut -d' ' -f1)" = "$want" ] \
+    || die "the downloaded files don't match the release's checksums. Nothing was changed."
+done
+mkdir "$TMP/src" && tar -xzf "$TMP/$PKG" -C "$TMP/src" || die "could not unpack the release."
 NEW="$(cat "$TMP/src/VERSION")"
+MOD="$(cd "$TMP/src" && ls pigeon_browser.*.so 2>/dev/null | head -1)"
+[ -n "$MOD" ] && [ -d "$TMP/src/pigeon_browser" ] || die "the release has no Pigeon Browser for this Mac."
 
 # Put NEW in place of DEST. If anything fails, DEST is left as it was.
 swap() {
@@ -83,7 +92,6 @@ export UV_PYTHON_INSTALL_DIR="$DIR/.tools/python" UV_CACHE_DIR="$DIR/.tools/cach
 UV="$DIR/.tools/uv"
 if [ ! -x "$UV" ] || [ "$(cat "$DIR/.tools/uv.version" 2>/dev/null)" != "$UV_VERSION" ]; then
   note "getting uv $UV_VERSION (Python's installer, from astral.sh)"
-  case "$(uname -m)" in arm64) UVA=aarch64 ;; *) UVA=x86_64 ;; esac
   UVF="uv-$UVA-apple-darwin.tar.gz"
   UVU="https://github.com/astral-sh/uv/releases/download/$UV_VERSION/$UVF"
   curl -fsSL --retry 3 -o "$TMP/$UVF" "$UVU" && curl -fsSL --retry 3 -o "$TMP/$UVF.sha256" "$UVU.sha256" || die "could not download uv."
@@ -93,27 +101,32 @@ if [ ! -x "$UV" ] || [ "$(cat "$DIR/.tools/uv.version" 2>/dev/null)" != "$UV_VER
   printf '%s\n' "$UV_VERSION" >"$DIR/.tools/uv.version"
 fi
 
-# 3. Python 3.12 of its own (never the Mac's), and Pigeon Browser's packages at the exact versions it was tested with.
+# 3. Python 3.12.13 of its own (never the Mac's), and Pigeon Browser's packages at the exact versions it was tested with.
 # Skipped when they are already installed. Otherwise built next to the old ones, checked, then swapped in, so a failed
 # install never leaves the old one broken.
 REQ="$TMP/src/requirements.txt"
 if [ -x "$DIR/.venv/bin/python" ] && cmp -s "$REQ" "$DIR/.venv/pigeon-requirements.txt" \
-   && "$DIR/.venv/bin/python" -c "import camoufox, playwright" >/dev/null 2>&1; then
+   && "$DIR/.venv/bin/python" -c "import sys, camoufox, playwright; sys.exit(sys.version_info[:3] != tuple(map(int, '$PY_VERSION'.split('.'))))" >/dev/null 2>&1; then
   note "Python packages up to date"
 else
-  note "setting up Python 3.12 and packages"
+  note "setting up Python $PY_VERSION and packages"
   rm -rf "$DIR/.venv.new"
-  "$UV" venv --quiet --relocatable --python 3.12 --python-preference only-managed "$DIR/.venv.new" || die "could not set up Python."
+  "$UV" venv --quiet --relocatable --python "cpython-$PY_VERSION-macos-$UVA-none" --python-preference only-managed "$DIR/.venv.new" || die "could not set up Python."
   "$UV" pip install --quiet --python "$DIR/.venv.new/bin/python" -r "$REQ" || { rm -rf "$DIR/.venv.new"; die "the Python packages did not install. Nothing was changed."; }
   "$DIR/.venv.new/bin/python" -c "import camoufox, playwright, httpx" || { rm -rf "$DIR/.venv.new"; die "the Python packages don't load. Nothing was changed."; }
   cp "$REQ" "$DIR/.venv.new/pigeon-requirements.txt"
   swap "$DIR/.venv.new" "$DIR/.venv"
 fi
 
-# 4. The code. Swapped in whole, so a half-copied folder is never left behind.
-rm -rf "$DIR/.pigeon_browser.new"
+# 4. The code: the compiled module, and the pigeon_browser folder next to it with the files it reads (no code: Python
+# loads the module because the folder has no __init__.py). Each swapped in whole, so nothing is left half-copied.
+rm -rf "$DIR/.pigeon_browser.new" "$DIR/.$MOD.new"
+cp "$TMP/src/$MOD" "$DIR/.$MOD.new"
 cp -R "$TMP/src/pigeon_browser" "$DIR/.pigeon_browser.new"
+xattr -dr com.apple.quarantine "$DIR/.$MOD.new" "$DIR/.pigeon_browser.new" 2>/dev/null || true
+swap "$DIR/.$MOD.new" "$DIR/$MOD"
 swap "$DIR/.pigeon_browser.new" "$DIR/pigeon_browser"
+for f in "$DIR"/pigeon_browser.*.so; do [ "$f" = "$DIR/$MOD" ] || rm -f "$f"; done   # an older Python's build
 cp "$REQ" "$DIR/requirements.txt"
 mkdir -p "$DIR/profiles" "$DIR/runs"
 

@@ -40,11 +40,12 @@ jobs:
         run: |
           set -x
           F="$RUNNER_TEMP/changed"; mkdir -p "$F/src"
-          for f in SHA256SUMS pigeon-browser-src.tar.gz pigeon-browser.vsix; do curl -fsSL -o "$F/$f" "$URL/$f"; done
-          tar -xzf "$F/pigeon-browser-src.tar.gz" -C "$F/src"
+          if [ "$(uname -m)" = arm64 ]; then PKG=pigeon-browser-macos-arm64.tar.gz; else PKG=pigeon-browser-macos-x64.tar.gz; fi
+          for f in SHA256SUMS "$PKG" pigeon-browser.vsix; do curl -fsSL -o "$F/$f" "$URL/$f"; done
+          tar -xzf "$F/$PKG" -C "$F/src"
           echo "# changed" >> "$F/src/requirements.txt"
-          tar -czf "$F/pigeon-browser-src.tar.gz" -C "$F/src" pigeon_browser requirements.txt VERSION
-          (cd "$F" && shasum -a 256 pigeon-browser-src.tar.gz pigeon-browser.vsix > SHA256SUMS)
+          (cd "$F/src" && tar -czf "$F/$PKG" *)
+          (cd "$F" && shasum -a 256 "$PKG" pigeon-browser.vsix > SHA256SUMS)
           ~/Pigeon/.venv/bin/python -c "import time; time.sleep(900)" & SLEEPER=$!
           PIGEON_FROM="$F" PIGEON_UPDATE=1 /bin/sh "$RUNNER_TEMP/install.sh"
           kill $SLEEPER || true
@@ -94,11 +95,12 @@ jobs:
           $s = Join-Path $env:RUNNER_TEMP 'install.ps1'
           $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
           $Chg = Join-Path $env:RUNNER_TEMP 'changed'; New-Item -ItemType Directory -Force (Join-Path $Chg 'src') | Out-Null
-          foreach ($f in 'SHA256SUMS', 'pigeon-browser-src.tar.gz', 'pigeon-browser.vsix') { Invoke-WebRequest -UseBasicParsing "$env:URL/$f" -OutFile (Join-Path $Chg $f) }
-          & $tar -xzf (Join-Path $Chg 'pigeon-browser-src.tar.gz') -C (Join-Path $Chg 'src')
+          $pkg = 'pigeon-browser-windows-x64.tar.gz'
+          foreach ($f in 'SHA256SUMS', $pkg, 'pigeon-browser.vsix') { Invoke-WebRequest -UseBasicParsing "$env:URL/$f" -OutFile (Join-Path $Chg $f) }
+          & $tar -xzf (Join-Path $Chg $pkg) -C (Join-Path $Chg 'src')
           Add-Content (Join-Path $Chg 'src\requirements.txt') '# changed'
-          & $tar -czf (Join-Path $Chg 'pigeon-browser-src.tar.gz') -C (Join-Path $Chg 'src') pigeon_browser requirements.txt VERSION
-          $lines = foreach ($f in 'pigeon-browser-src.tar.gz', 'pigeon-browser.vsix') { (Get-FileHash -Algorithm SHA256 (Join-Path $Chg $f)).Hash.ToLower() + '  ' + $f }
+          & $tar -czf (Join-Path $Chg $pkg) -C (Join-Path $Chg 'src') .
+          $lines = foreach ($f in $pkg, 'pigeon-browser.vsix') { (Get-FileHash -Algorithm SHA256 (Join-Path $Chg $f)).Hash.ToLower() + '  ' + $f }
           Set-Content (Join-Path $Chg 'SHA256SUMS') $lines -Encoding ASCII
           $env:PIGEON_FROM = $Chg; $env:PIGEON_UPDATE = '1'
 

@@ -4,6 +4,14 @@ Pigeon in your editor. Run browser agents (each its own browser, with its own lo
 
 ## Install
 
+1. Install this extension (VS Code, Cursor or Windsurf).
+2. Click the **Pigeon** icon in the left bar, then **Install Pigeon Browser**. It runs the installer in a terminal you can watch, about 5 minutes the first time (mostly the browser download).
+3. Reload the window when it asks. Done.
+
+Pigeon Browser goes into a `Pigeon` folder in your home folder, with its own Python and browser engine. Nothing else on your computer is changed.
+
+Prefer a terminal? The same installer also adds the extension to every editor it finds.
+
 **macOS**, in Terminal:
 
 ```sh
@@ -15,15 +23,6 @@ curl -fsSL https://github.com/npmiaman/pigeon-browser/releases/latest/download/i
 ```powershell
 irm https://github.com/npmiaman/pigeon-browser/releases/latest/download/install.ps1 | iex
 ```
-
-It installs the browser and this extension together:
-
-- **Pigeon Browser** goes into a `Pigeon` folder in your home folder, with its own Python and browser engine. Nothing else on your computer is changed.
-- **The extension** goes into every VS Code, Cursor and Windsurf it finds.
-
-Then open your editor and click the Pigeon icon in the left bar. Takes about 5 minutes the first time, mostly the browser download.
-
-Already have the extension? Click the Pigeon icon and choose **Install Pigeon Browser**: it runs the same installer in a terminal you can watch.
 
 ## Updates
 
