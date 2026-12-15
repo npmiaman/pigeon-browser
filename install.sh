@@ -120,7 +120,19 @@ mkdir -p "$DIR/profiles" "$DIR/runs"
 # 5. The browser engine (Camoufox, a Firefox build, about 300 MB once). Pigeon Browser makes its own app from it on first open.
 if ! "$DIR/.venv/bin/python" -c "from camoufox.pkgman import camoufox_path; camoufox_path(download_if_missing=False)" >/dev/null 2>&1; then
   note "downloading the browser engine (a few minutes the first time)"
-  "$DIR/.venv/bin/python" -m camoufox fetch >"$TMP/fetch.log" 2>&1 || { tail -20 "$TMP/fetch.log"; die "the browser engine did not download."; }
+  # Three tries for a flaky network. GitHub lets a network ask about releases 60 times an hour without a login;
+  # on a shared network (office, VPN, mobile carrier) that can run out, and only waiting or a GITHUB_TOKEN helps.
+  ok=""
+  for try in 1 2 3; do
+    if "$DIR/.venv/bin/python" -m camoufox fetch >"$TMP/fetch.log" 2>&1; then ok=1; break; fi
+    grep -qi "rate limit" "$TMP/fetch.log" && break
+    [ "$try" -lt 3 ] && { note "the download stopped; trying again"; sleep $((try * 10)); }
+  done
+  if [ -z "$ok" ]; then
+    tail -20 "$TMP/fetch.log"
+    grep -qi "rate limit" "$TMP/fetch.log" && die "GitHub is limiting downloads from your network for now. Run the same command again in an hour (what is already installed is kept)."
+    die "the browser engine did not download. Check your internet connection and run the same command again."
+  fi
 fi
 
 # The extension's updater changes this folder only when this file is here, so a folder set up by hand is never touched.

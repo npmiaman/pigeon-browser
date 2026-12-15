@@ -174,8 +174,20 @@ function Install-Pigeon {
       Note 'downloading the browser engine (a few minutes the first time)'
       $log = Join-Path $Tmp 'fetch.log'
       # Our Python is x64 everywhere; on Windows on ARM it runs emulated, but camoufox asks the CPU and would look for an ARM build that does not exist.
-      & $Py -c 'import platform, runpy, sys; platform.machine = lambda: ''AMD64''; sys.argv = [''camoufox'', ''fetch'']; runpy.run_module(''camoufox'', run_name=''__main__'')' *> $log
-      if ($LASTEXITCODE -ne 0) { Get-Content -LiteralPath $log -Tail 20 | Write-Host; throw 'the browser engine did not download.' }
+      # Three tries for a flaky network. GitHub lets a network ask about releases 60 times an hour without a login;
+      # on a shared network (office, VPN, mobile carrier) that can run out, and only waiting or a GITHUB_TOKEN helps.
+      $fetched = $false; $limited = $false
+      for ($try = 1; $try -le 3; $try++) {
+        & $Py -c 'import platform, runpy, sys; platform.machine = lambda: ''AMD64''; sys.argv = [''camoufox'', ''fetch'']; runpy.run_module(''camoufox'', run_name=''__main__'')' *> $log
+        if ($LASTEXITCODE -eq 0) { $fetched = $true; break }
+        if (Select-String -LiteralPath $log -Pattern 'rate limit' -Quiet) { $limited = $true; break }
+        if ($try -lt 3) { Note 'the download stopped; trying again'; Start-Sleep -Seconds (10 * $try) }
+      }
+      if (-not $fetched) {
+        Get-Content -LiteralPath $log -Tail 20 | Write-Host
+        if ($limited) { throw 'GitHub is limiting downloads from your network for now. Run the same command again in an hour (what is already installed is kept).' }
+        throw 'the browser engine did not download. Check your internet connection and run the same command again.'
+      }
     }
 
     # The extension's updater changes this folder only when this file is here, so a folder set up by hand is never touched.

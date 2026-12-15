@@ -19,6 +19,8 @@ jobs:
     timeout-minutes: 60
     env:
       PIGEON_VERSION: ${{ inputs.version }}
+      # Runners share IPs, so GitHub's anonymous API limit runs out; camoufox reads this token for its one release lookup.
+      GITHUB_TOKEN: ${{ github.token }}
       URL: https://github.com/${{ github.repository }}/releases/download/v${{ inputs.version }}
     steps:
       - uses: actions/checkout@v4
@@ -64,6 +66,8 @@ jobs:
         shell: powershell   # Windows PowerShell 5.1, what every PC has; not pwsh
     env:
       PIGEON_VERSION: ${{ inputs.version }}
+      # Runners share IPs, so GitHub's anonymous API limit runs out; camoufox reads this token for its one release lookup.
+      GITHUB_TOKEN: ${{ github.token }}
       URL: https://github.com/${{ github.repository }}/releases/download/v${{ inputs.version }}
     steps:
       - uses: actions/checkout@v4
