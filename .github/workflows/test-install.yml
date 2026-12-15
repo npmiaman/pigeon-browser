@@ -1,0 +1,123 @@
+# Installs a release the way a new user does, on clean Macs and PCs, then the way the updater does, then opens one
+# agent window. release/publish.sh runs it on every release while it is still a pre-release (which neither the one-line
+# install nor the extension's updater can see), and marks the release latest only when every job here passes.
+name: test-install
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "release to test, e.g. 0.1.2"
+        required: true
+
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-14, macos-15-intel]   # Apple silicon on 15; Apple silicon on 14 and Intel build one package
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      PIGEON_VERSION: ${{ inputs.version }}
+      URL: https://github.com/${{ github.repository }}/releases/download/v${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install, as a new user does
+        run: curl -fsSL "$URL/install.sh" | sh
+      - name: Check the folder
+        run: |
+          test -f ~/Pigeon/.pigeon-install && test -x ~/Pigeon/.venv/bin/python && test -d ~/Pigeon/pigeon_browser
+          test ! -e ~/Pigeon/.install-lock && test ! -e ~/Pigeon/.venv.new
+          grep -q "\"$PIGEON_VERSION\"" ~/Pigeon/.pigeon-install
+      - name: Run again, as the updater does
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/install.sh" "$URL/install.sh"
+          PIGEON_UPDATE=1 /bin/sh "$RUNNER_TEMP/install.sh" | tee "$RUNNER_TEMP/again.log"
+          grep -q "Python packages up to date" "$RUNNER_TEMP/again.log"
+      - name: Update with new packages while Pigeon's Python is running
+        run: |
+          set -x
+          F="$RUNNER_TEMP/changed"; mkdir -p "$F/src"
+          for f in SHA256SUMS pigeon-browser-src.tar.gz pigeon-browser.vsix; do curl -fsSL -o "$F/$f" "$URL/$f"; done
+          tar -xzf "$F/pigeon-browser-src.tar.gz" -C "$F/src"
+          echo "# changed" >> "$F/src/requirements.txt"
+          tar -czf "$F/pigeon-browser-src.tar.gz" -C "$F/src" pigeon_browser requirements.txt VERSION
+          (cd "$F" && shasum -a 256 pigeon-browser-src.tar.gz pigeon-browser.vsix > SHA256SUMS)
+          ~/Pigeon/.venv/bin/python -c "import time; time.sleep(900)" & SLEEPER=$!
+          PIGEON_FROM="$F" PIGEON_UPDATE=1 /bin/sh "$RUNNER_TEMP/install.sh"
+          kill $SLEEPER || true
+          cmp "$F/src/requirements.txt" ~/Pigeon/.venv/pigeon-requirements.txt
+          ~/Pigeon/.venv/bin/python -c "import camoufox, playwright"
+          ls -a ~/Pigeon
+      - name: Open one agent window
+        run: ~/Pigeon/.venv/bin/python -I test/smoke.py
+
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-2022, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: powershell   # Windows PowerShell 5.1, what every PC has; not pwsh
+    env:
+      PIGEON_VERSION: ${{ inputs.version }}
+      URL: https://github.com/${{ github.repository }}/releases/download/v${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install, as a new user does
+        run: irm "$env:URL/install.ps1" | iex
+      - name: Check the folder
+        run: |
+          $d = Join-Path $HOME 'Pigeon'
+          foreach ($p in '.pigeon-install', '.venv\Scripts\python.exe', 'pigeon_browser') { if (-not (Test-Path (Join-Path $d $p))) { throw "missing $p" } }
+          foreach ($p in '.install-lock', '.venv.new') { if (Test-Path (Join-Path $d $p)) { throw "left over: $p" } }
+          if (-not (Select-String -Path (Join-Path $d '.pigeon-install') -Pattern "`"$env:PIGEON_VERSION`"" -Quiet)) { throw 'wrong version in .pigeon-install' }
+      - name: Run again, as the updater does
+        run: |
+          $s = Join-Path $env:RUNNER_TEMP 'install.ps1'
+          Invoke-WebRequest -UseBasicParsing "$env:URL/install.ps1" -OutFile $s
+          $env:PIGEON_UPDATE = '1'
+          $out = powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $s *>&1 | Out-String
+          Write-Host $out
+          if ($LASTEXITCODE -ne 0) { throw "exit $LASTEXITCODE" }
+          if ($out -notmatch 'Python packages up to date') { throw 'packages were reinstalled' }
+      - name: Update with new packages while Pigeon's Python is running
+        run: |
+          $d = Join-Path $HOME 'Pigeon'; $py = Join-Path $d '.venv\Scripts\python.exe'
+          $s = Join-Path $env:RUNNER_TEMP 'install.ps1'
+          $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+          $F = Join-Path $env:RUNNER_TEMP 'changed'; New-Item -ItemType Directory -Force (Join-Path $F 'src') | Out-Null
+          foreach ($f in 'SHA256SUMS', 'pigeon-browser-src.tar.gz', 'pigeon-browser.vsix') { Invoke-WebRequest -UseBasicParsing "$env:URL/$f" -OutFile (Join-Path $F $f) }
+          & $tar -xzf (Join-Path $F 'pigeon-browser-src.tar.gz') -C (Join-Path $F 'src')
+          Add-Content (Join-Path $F 'src\requirements.txt') '# changed'
+          & $tar -czf (Join-Path $F 'pigeon-browser-src.tar.gz') -C (Join-Path $F 'src') pigeon_browser requirements.txt VERSION
+          $lines = foreach ($f in 'pigeon-browser-src.tar.gz', 'pigeon-browser.vsix') { (Get-FileHash -Algorithm SHA256 (Join-Path $F $f)).Hash.ToLower() + '  ' + $f }
+          Set-Content (Join-Path $F 'SHA256SUMS') $lines -Encoding ASCII
+          $env:PIGEON_FROM = $F; $env:PIGEON_UPDATE = '1'
+
+          # 1. Windows locks a running Python: the update must stop cleanly and leave the old install working.
+          $sleeper = Start-Process -FilePath $py -ArgumentList '-c', '"import time; time.sleep(900)"' -PassThru -WindowStyle Hidden
+          Start-Sleep 3
+          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $s
+          $code = $LASTEXITCODE
+          Write-Host "update while running: exit $code"
+          & $py -c 'import camoufox, playwright'
+          if ($LASTEXITCODE -ne 0) { throw 'the old install broke' }
+          foreach ($p in '.install-lock', '.venv.new') { if (Test-Path (Join-Path $d $p)) { throw "left over: $p" } }
+          Stop-Process -Id $sleeper.Id -Force
+          Start-Sleep 2
+
+          # 2. With nothing running, the same update goes through.
+          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $s
+          if ($LASTEXITCODE -ne 0) { throw "update failed: exit $LASTEXITCODE" }
+          if ((Get-FileHash (Join-Path $F 'src\requirements.txt')).Hash -ne (Get-FileHash (Join-Path $d '.venv\pigeon-requirements.txt')).Hash) { throw 'new packages not in place' }
+          & $py -c 'import camoufox, playwright'
+          if ($LASTEXITCODE -ne 0) { throw 'the new install does not load' }
+          Get-ChildItem -Force $d | Format-Table Name
+      - name: Open one agent window
+        run: |
+          & (Join-Path $HOME 'Pigeon\.venv\Scripts\python.exe') -I test\smoke.py
+          if ($LASTEXITCODE -ne 0) { throw "smoke test failed: exit $LASTEXITCODE" }
