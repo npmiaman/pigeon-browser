@@ -31,10 +31,10 @@ jobs:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
           V: ${{ inputs.version }}
         run: |
-          [ -n "$VSCE_PAT" ] || { echo "the repo secret VSCE_PAT is not set"; exit 1; }
           if npx -y @vscode/vsce@latest show trypigeon.pigeon-browser --json | jq -e --arg v "$V" '[.versions[].version] | index($v)' >/dev/null; then
             echo "the Marketplace already has $V"; exit 0
           fi
+          [ -n "$VSCE_PAT" ] || { echo "the repo secret VSCE_PAT is not set"; exit 1; }
           npx -y @vscode/vsce@latest publish --packagePath pigeon-browser.vsix
 
   openvsx:
@@ -54,8 +54,8 @@ jobs:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
           V: ${{ inputs.version }}
         run: |
-          [ -n "$OVSX_PAT" ] || { echo "the repo secret OVSX_PAT is not set"; exit 1; }
           if [ "$(curl -s -o /dev/null -w '%{http_code}' "https://open-vsx.org/api/trypigeon/pigeon-browser/$V")" = 200 ]; then
             echo "Open VSX already has $V"; exit 0
           fi
+          [ -n "$OVSX_PAT" ] || { echo "the repo secret OVSX_PAT is not set"; exit 1; }
           npx -y ovsx@latest publish pigeon-browser.vsix
