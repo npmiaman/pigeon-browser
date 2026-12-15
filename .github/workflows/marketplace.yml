@@ -1,6 +1,7 @@
-# Publishes a release's pigeon-browser.vsix, byte for byte the file on GitHub, to the VS Code Marketplace.
-# release/publish.sh runs it once the release is marked latest. The token is the repo secret VSCE_PAT (an Azure DevOps
-# token with Marketplace: Manage); it is never in the repo or on a laptop. A version the Marketplace already has is fine.
+# Publishes a release's pigeon-browser.vsix, byte for byte the file on GitHub, to the VS Code Marketplace and to Open VSX
+# (where Cursor and Windsurf install from). release/publish.sh runs it once the release is marked latest. The tokens are
+# the repo secrets VSCE_PAT (an Azure DevOps token with Marketplace: Manage) and OVSX_PAT (an open-vsx.org access token);
+# they are never in the repo or on a laptop. A version a store already has is fine.
 name: marketplace
 on:
   workflow_dispatch:
@@ -35,3 +36,26 @@ jobs:
             echo "the Marketplace already has $V"; exit 0
           fi
           npx -y @vscode/vsce@latest publish --packagePath pigeon-browser.vsix
+
+  openvsx:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ inputs.version }}
+        run: |
+          gh release download "v$V" -R "$GITHUB_REPOSITORY" -p pigeon-browser.vsix -p SHA256SUMS
+          grep ' pigeon-browser.vsix$' SHA256SUMS | sha256sum -c -
+          [ "$(unzip -p pigeon-browser.vsix extension/package.json | jq -r .version)" = "$V" ] || { echo "the vsix is not $V"; exit 1; }
+      - name: Publish
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+          V: ${{ inputs.version }}
+        run: |
+          [ -n "$OVSX_PAT" ] || { echo "the repo secret OVSX_PAT is not set"; exit 1; }
+          if [ "$(curl -s -o /dev/null -w '%{http_code}' "https://open-vsx.org/api/trypigeon/pigeon-browser/$V")" = 200 ]; then
+            echo "Open VSX already has $V"; exit 0
+          fi
+          npx -y ovsx@latest publish pigeon-browser.vsix
