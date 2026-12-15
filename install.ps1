@@ -37,25 +37,25 @@ function Install-Pigeon {
     }
   }
   # Antivirus scanners hold new files for a moment, so a move is tried a few times.
-  function Move-Retry($from, $to) {
+  function Move-Retry($source, $target) {
     for ($i = 1; ; $i++) {
-      try { Move-Item -LiteralPath $from -Destination $to; return }
+      try { Move-Item -LiteralPath $source -Destination $target; return }
       catch { if ($i -ge 5) { throw }; Start-Sleep -Seconds 2 }
     }
   }
-  # Put $new in place of $dest. If anything fails, $dest is left as it was.
-  function Swap-In($new, $dest) {
+  # Put $staged in place of $dest. If anything fails, $dest is left as it was.
+  function Swap-In($staged, $dest) {
     Get-ChildItem -LiteralPath (Split-Path $dest) -Filter ((Split-Path $dest -Leaf) + '.old-*') -Force -ErrorAction SilentlyContinue |
       ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
     $old = $dest + '.old-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
     if (Test-Path -LiteralPath $dest) {
       try { Move-Retry $dest $old }
       catch {
-        Remove-Item -LiteralPath $new -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $staged -Recurse -Force -ErrorAction SilentlyContinue
         throw "$dest is in use. Close Pigeon Browser's windows and the Pigeon panel in your editor, then run this again. Nothing was changed."
       }
     }
-    try { Move-Retry $new $dest }
+    try { Move-Retry $staged $dest }
     catch {
       if (Test-Path -LiteralPath $old) { Move-Item -LiteralPath $old -Destination $dest }
       throw "could not put the new $dest in place; the old one is kept."
@@ -173,13 +173,14 @@ function Install-Pigeon {
     if ($LASTEXITCODE -ne 0) {
       Note 'downloading the browser engine (a few minutes the first time)'
       $log = Join-Path $Tmp 'fetch.log'
-      & $Py -m camoufox fetch *> $log
+      # Our Python is x64 everywhere; on Windows on ARM it runs emulated, but camoufox asks the CPU and would look for an ARM build that does not exist.
+      & $Py -c 'import platform, runpy, sys; platform.machine = lambda: ''AMD64''; sys.argv = [''camoufox'', ''fetch'']; runpy.run_module(''camoufox'', run_name=''__main__'')' *> $log
       if ($LASTEXITCODE -ne 0) { Get-Content -LiteralPath $log -Tail 20 | Write-Host; throw 'the browser engine did not download.' }
     }
 
     # The extension's updater changes this folder only when this file is here, so a folder set up by hand is never touched.
-    $stamp = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-    Set-Content -LiteralPath (Join-Path $Dir '.pigeon-install') -Value "{`"version`": `"$New`", `"installed`": `"$stamp`"}" -Encoding ASCII
+    $when = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    Set-Content -LiteralPath (Join-Path $Dir '.pigeon-install') -Value "{`"version`": `"$New`", `"installed`": `"$when`"}" -Encoding ASCII
 
     # 6. The editor extension.
     $Editors = @()

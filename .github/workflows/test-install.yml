@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-14, macos-15-intel]   # Apple silicon on 15; Apple silicon on 14 and Intel build one package
+        os: [macos-15, macos-latest, macos-15-intel]   # Apple silicon; Intel builds one package from source, as macOS 14 and older do
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
@@ -89,14 +89,14 @@ jobs:
           $d = Join-Path $HOME 'Pigeon'; $py = Join-Path $d '.venv\Scripts\python.exe'
           $s = Join-Path $env:RUNNER_TEMP 'install.ps1'
           $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-          $F = Join-Path $env:RUNNER_TEMP 'changed'; New-Item -ItemType Directory -Force (Join-Path $F 'src') | Out-Null
-          foreach ($f in 'SHA256SUMS', 'pigeon-browser-src.tar.gz', 'pigeon-browser.vsix') { Invoke-WebRequest -UseBasicParsing "$env:URL/$f" -OutFile (Join-Path $F $f) }
-          & $tar -xzf (Join-Path $F 'pigeon-browser-src.tar.gz') -C (Join-Path $F 'src')
-          Add-Content (Join-Path $F 'src\requirements.txt') '# changed'
-          & $tar -czf (Join-Path $F 'pigeon-browser-src.tar.gz') -C (Join-Path $F 'src') pigeon_browser requirements.txt VERSION
-          $lines = foreach ($f in 'pigeon-browser-src.tar.gz', 'pigeon-browser.vsix') { (Get-FileHash -Algorithm SHA256 (Join-Path $F $f)).Hash.ToLower() + '  ' + $f }
-          Set-Content (Join-Path $F 'SHA256SUMS') $lines -Encoding ASCII
-          $env:PIGEON_FROM = $F; $env:PIGEON_UPDATE = '1'
+          $Chg = Join-Path $env:RUNNER_TEMP 'changed'; New-Item -ItemType Directory -Force (Join-Path $Chg 'src') | Out-Null
+          foreach ($f in 'SHA256SUMS', 'pigeon-browser-src.tar.gz', 'pigeon-browser.vsix') { Invoke-WebRequest -UseBasicParsing "$env:URL/$f" -OutFile (Join-Path $Chg $f) }
+          & $tar -xzf (Join-Path $Chg 'pigeon-browser-src.tar.gz') -C (Join-Path $Chg 'src')
+          Add-Content (Join-Path $Chg 'src\requirements.txt') '# changed'
+          & $tar -czf (Join-Path $Chg 'pigeon-browser-src.tar.gz') -C (Join-Path $Chg 'src') pigeon_browser requirements.txt VERSION
+          $lines = foreach ($f in 'pigeon-browser-src.tar.gz', 'pigeon-browser.vsix') { (Get-FileHash -Algorithm SHA256 (Join-Path $Chg $f)).Hash.ToLower() + '  ' + $f }
+          Set-Content (Join-Path $Chg 'SHA256SUMS') $lines -Encoding ASCII
+          $env:PIGEON_FROM = $Chg; $env:PIGEON_UPDATE = '1'
 
           # 1. Windows locks a running Python: the update must stop cleanly and leave the old install working.
           $sleeper = Start-Process -FilePath $py -ArgumentList '-c', '"import time; time.sleep(900)"' -PassThru -WindowStyle Hidden
@@ -113,7 +113,7 @@ jobs:
           # 2. With nothing running, the same update goes through.
           powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $s
           if ($LASTEXITCODE -ne 0) { throw "update failed: exit $LASTEXITCODE" }
-          if ((Get-FileHash (Join-Path $F 'src\requirements.txt')).Hash -ne (Get-FileHash (Join-Path $d '.venv\pigeon-requirements.txt')).Hash) { throw 'new packages not in place' }
+          if ((Get-FileHash (Join-Path $Chg 'src\requirements.txt')).Hash -ne (Get-FileHash (Join-Path $d '.venv\pigeon-requirements.txt')).Hash) { throw 'new packages not in place' }
           & $py -c 'import camoufox, playwright'
           if ($LASTEXITCODE -ne 0) { throw 'the new install does not load' }
           Get-ChildItem -Force $d | Format-Table Name
