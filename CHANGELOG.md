@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.6
+- DMs look like a messaging app: your conversations on the left, and on the right their post, your comment in their thread, and the DM draft in a reply box at the bottom. Edit and save a draft any time; Approve DM unlocks once they reply to your comment. Nothing sends from this screen.
+- Signed in to a Pigeon account, you see only your company's leads, comments and DMs, and the counts in the sidebar match.
+- Comments you write or approve can be up to 1,500 characters (was 400). Pigeon's own drafts stay short.
+- Posts shows the subreddits where you can post about your product, each with its rule, in place of a note about features still to come.
+- The Calendar is cleaner: no legend, counts or empty-state note. It can show a stretch of days as a band, such as "Warming up" while a new account warms up, set per company in `view.json`, which can also hide the Posts subreddit list.
+
 ## 0.1.5
 - Now called Pigeon everywhere in the editor: the sidebar, the commands, the settings and the messages.
 - Pigeon's own emotes replace the old globe: the mascot's head in the left bar and on the panel tab, and a pigeon on the install, sign-in and empty-chat screens.
